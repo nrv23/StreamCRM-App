@@ -1,0 +1,98 @@
+import dotenv from "dotenv";
+import { IEnvConfig } from "../interfaces/IEnvConfig.js";
+import { bool, cleanEnv, num, str } from 'envalid';
+import type { SignOptions } from 'jsonwebtoken';
+
+dotenv.config();
+
+const validatedEnv = cleanEnv(process.env, {
+    NODE_ENV: str({
+        choices: ["dev", "production", "test"],
+        default: "dev",
+    }),
+    DB_HOST: str(),
+    DB_PORT: num({ default: 5433 }),
+    DB_NAME: str(),
+    DB_USER: str(),
+    DB_PASSWORD: str(),
+
+    API_VERSION: num({ default: 1 }),
+    SERVER_PORT: num({}),
+
+    SERVICE_NAME: str(),
+    INTERVAL_WORKER_EXECUTION_TIME: num(),
+    PAGINATION_RECORD_EVENTS_LIMIT: num(),
+    RABBITMQ_HOST: str({
+        default: "localhost"
+    }),
+    RABBITMQ_HOST_PORT: num({
+        default: 5673
+    }),
+    RABBITMQ_USER: str(),
+    RABBITMQ_PASSWORD: str(),
+    RABBITMQ_VHOST: str({ default: '/' }),
+    ELASTIC_SEARCH_URL: str({
+        default: 'http://localhost:9200'
+    }),
+    INDEX_ELASTIC_SEARCH_NAME: str(),
+    REDIS_HOST: str({
+        default: "localhost"
+    }),
+    REDIS_PORT: num({
+        default: 6379
+    }),
+    REDIS_PASSWORD: str({
+        default: '12345'
+    }),
+    REDIS_USERNAME: str(),
+    REDIS_MAX_RETRIES_PER_REQUEST: num(),
+    HASH_PASSWORD_SECRET_KEY: str(),
+
+    ACCESS_TOKEN_TTL: str({
+        default: '15m'
+    }),
+    REFRESH_TOKEN_TTL_DAYS: num({ default: 7 }),
+    SESSION_TTL_DAYS: num({ default: 7 }),
+    JWT_SECRET: str(), // vEnyvIANeCb6nyDR4MTVUdvfNS6mBETDmx2pn8dBeGvq4SloLXcFpq_UsY0H7zrvFomsRIWwMdn0FqLeC0YNpQ
+    TWO_FACTOR_HMAC_SECRET: str()
+
+});
+
+export const env: IEnvConfig = {
+    node_env: validatedEnv.NODE_ENV,
+    db: {
+        host: validatedEnv.DB_HOST,
+        port: validatedEnv.DB_PORT,
+        database: validatedEnv.DB_NAME,
+        user: validatedEnv.DB_USER,
+        password: validatedEnv.DB_PASSWORD,
+    },
+
+    api_version: validatedEnv.API_VERSION,
+    server_port: validatedEnv.SERVER_PORT,
+    service_name: validatedEnv.SERVICE_NAME,
+    interval_worker_execution_time: validatedEnv.INTERVAL_WORKER_EXECUTION_TIME,
+    pagination_record_events_limit: validatedEnv.PAGINATION_RECORD_EVENTS_LIMIT,
+
+    rabbitmq_host: validatedEnv.RABBITMQ_HOST,
+    rabbitmq_host_port: validatedEnv.RABBITMQ_HOST_PORT,
+    rabbitmq_user: validatedEnv.RABBITMQ_USER,
+    rabbitmq_password: validatedEnv.RABBITMQ_PASSWORD,
+    rabbitmq_vhost: validatedEnv.RABBITMQ_VHOST,
+
+    elastic_search_url: validatedEnv.ELASTIC_SEARCH_URL,
+    index_elastic_search_name: validatedEnv.INDEX_ELASTIC_SEARCH_NAME,
+    redis: {
+        redis_host: validatedEnv.REDIS_HOST,
+        redis_port: validatedEnv.REDIS_PORT,
+        redis_username: validatedEnv.REDIS_USERNAME,
+        redis_password: validatedEnv.REDIS_PASSWORD,
+        redis_max_retries_per_request: validatedEnv.REDIS_MAX_RETRIES_PER_REQUEST
+    },
+    hash_password_secret_key: validatedEnv.HASH_PASSWORD_SECRET_KEY,
+    access_token_ttl: validatedEnv.ACCESS_TOKEN_TTL as NonNullable<SignOptions['expiresIn']>,
+    refresh_token_ttl_days: validatedEnv.REFRESH_TOKEN_TTL_DAYS,
+    session_ttl_days: validatedEnv.SESSION_TTL_DAYS,
+    jwt_secret: validatedEnv.JWT_SECRET,
+    two_factor_hmac_secret: validatedEnv.TWO_FACTOR_HMAC_SECRET
+};
