@@ -3,9 +3,6 @@ import { connect as elasticSearchConnect } from "./config/elasticsearch.ts";
 import { env } from "./config/enviroment.ts";
 import { RedisBootstrap } from "./config/redis.ts";
 
-// ejecucion del worker
-import './background/events';
-
 async function bootstrap() {
     const app = createApp();
     //await rabbitMQClient.connect()
@@ -19,11 +16,11 @@ async function bootstrap() {
 
 
     app.listen(port, () => {
-        console.log(`Auth Service running on port ${port}`);
+        console.log(`Gateway Service running on port ${port}`);
     });
 }
 
 bootstrap().catch((error) => {
-    console.error("Error starting Auth Service", error);
+    console.error("Error starting Gateway Service", error);
     process.exit(1);
 });
