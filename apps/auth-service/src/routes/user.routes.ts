@@ -22,6 +22,7 @@ import { ISecretHasher } from "../interfaces/user/auhtcode-hash.interface.ts";
 import { HmacSecretHasher } from "../shared/utils/authCodeHash.ts";
 import { verifyAuthCodeAuthenticatorValidator } from "../validators/auth/verify-auth-code.validator.ts";
 import { regenerateAuthCodeAuthenticatorValidator } from "../validators/auth/regenerate-auth-code.validator.ts";
+import { RedisBootstrap } from "../config/redis.ts";
 
 
 export class UserRoutes implements IRoutes {
@@ -50,7 +51,9 @@ export class UserRoutes implements IRoutes {
                 'auth-module',
                 'debug',
                 env.index_elastic_search_name
-            ));
+            ),
+            RedisBootstrap.getInstance()
+        );
         this._userController = new UserController(this._userService, new InterfaceValidatorData());
         this._router = Router()
     }

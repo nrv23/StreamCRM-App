@@ -10,9 +10,15 @@ import { UserRoutes } from "./routes/user.routes.ts";
 import cookieParser from 'cookie-parser';
 import { PermissionsRoutes } from "./routes/permissions.route.ts";
 import { RolesRoutes } from "./routes/roles.routes.ts";
+import { env } from "./config/enviroment.ts";
 
 export function createApp(): Application {
     const app = express();
+
+    if (env.node_env === 'dev') {
+        // confiar en ips dinamicas desde postman en local
+        app.set('trust proxy', 'loopback');
+    }
 
     // Confiar en el proxy para que req.ip funcione bien si estás detrás de Nginx/Docker
     app.enable('trust proxy')

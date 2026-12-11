@@ -19,3 +19,5 @@ export const DB_CONNECTED = "db_connected";
 
 export const AUTH_OUTBOX_EVENTS = 'auth_outbox_events';
 
+export const ROOT_SESSION_REDIS_NAME = 'auth-session';
+

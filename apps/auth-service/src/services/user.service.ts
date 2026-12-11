@@ -2,7 +2,7 @@ import { UnitOfWork } from "../config/unitOfWork.ts";
 import { CreateUserDto } from "../dto/user/create-user.dto.ts";
 import { IPasswordHasher } from "../interfaces/password-hasher.interface.ts";
 import { ROLE_PERMISSION_POLICY } from "../shared/utils/rolePermissionDefault.ts";
-import { AUTH_OUTBOX_EVENTS, CHANGE_USER_STATUS, CREATE_USER, GET_ME, GET_USERS, LOGIN_USER, LOGOUT_USER, NEW_AUTH_CODE, RESEND_AUTHCODE_USER } from "../shared/types/events.type.ts";
+import { AUTH_OUTBOX_EVENTS, CHANGE_USER_STATUS, CREATE_USER, GET_ME, GET_USERS, LOGIN_USER, LOGOUT_USER, NEW_AUTH_CODE, RESEND_AUTHCODE_USER, ROOT_SESSION_REDIS_NAME } from "../shared/types/events.type.ts";
 import { env } from "../config/enviroment.ts";
 import { EntityType } from "../enum/EntityType.enum.ts";
 import { UserStatus } from "../enum/UserStatus.enum.ts";
@@ -36,6 +36,8 @@ import { IRefreshTokenRepository } from "../interfaces/session/refresh-token-rep
 import { VerifyTwoFactorAuthenticateResponse } from "../interfaces/user/verify-two-factor-response.interface.ts";
 import { RegenerateTowFactorAuthenticateResponse } from "../interfaces/user/regenerate-two-factor-authenticate.interface.ts";
 import { createEventDto } from "../dto/event/create-event.dto.ts";
+import { RedisBootstrap } from "../config/redis.ts";
+import { ILoginRedis } from "../interfaces/user/redis/login.interface.ts";
 
 export class UserService {
 
@@ -44,7 +46,8 @@ export class UserService {
         private passwordHasher: IPasswordHasher,
         private tokenManager: ITokenManager,
         private secretHasher: ISecretHasher,
-        private _logger: Logger
+        private _logger: Logger,
+        private redisBootstrap: RedisBootstrap
     ) {
 
     }
@@ -291,7 +294,8 @@ export class UserService {
             expires_at: token_expires_at,
             user: currentUser,
             roles,
-            permissions: permissions.map(permission => permission.code)
+            permissions: permissions.map(permission => permission.code),
+            session_id: _.session_id
         };
     }
 
@@ -351,6 +355,27 @@ export class UserService {
                     ip_address: dto.ip_address,
                 });
 
+                // crear un servicio llamado RedisServiceStore, y ese servicio va instanciar a redisBootstrap y RedisServiceStore se instancia en todos 
+                // los servicios de routing
+
+                // se va usar para guadar en redis la infromacion de las sesiones, permisos, roles y datos de usuario e id de sesion
+
+                /*const redisLoginKey = `${ROOT_SESSION_REDIS_NAME}:${sessionData.session_id!}`;
+
+                const redisLoginValue = {
+                    user_id: sessionData.user.id,
+                    roles: JSON.stringify(sessionData.roles),
+                    permissions: JSON.stringify(sessionData.permissions),
+                    date: new Date().toISOString(),
+                };
+
+                const publisher = this.redisBootstrap.getPublisher();
+                const redisResponse = await publisher.hSet(redisLoginKey, redisLoginValue);
+                // Opcional recomendado: expirar la clave según session_ttl_days
+                await publisher.expire(redisLoginKey, Date.now() + env.session_ttl_days * 24 * 60 * 60 * 1000);*/
+
+                delete sessionData.session_id;
+
                 const log: ILogMetadata = {
                     service: env.service_name,
                     event: LOGIN_USER,
@@ -366,6 +391,9 @@ export class UserService {
                 };
 
                 this._logger.info('login user', log);
+
+
+
                 return sessionData;
 
             }
