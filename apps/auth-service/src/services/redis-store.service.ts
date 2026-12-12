@@ -1,73 +1,132 @@
-import { env } from "../config/enviroment.ts";
-import { RedisBootstrap } from "../config/redis.ts";
-import { RolePermissionRepository } from "../repository/permission/role-permission.repository.ts";
-import { UserRoleRepository } from "../repository/user/user_role.repository.ts";
-import { ROOT_SESSION_REDIS_NAME, ROOT_ROLES_PERMISSIONS_REDIS_NAME } from "../shared/types/events.type.ts";
-
-
+import { env } from '../config/enviroment.ts';
+import { RedisBootstrap } from '../config/redis.ts';
+import { RolePermissionRepository } from '../repository/permission/role-permission.repository.ts';
+import {
+	UserRoleRepository,
+	GetUserRolesResponse
+} from '../repository/user/user_role.repository.ts';
+import {
+	ROOT_SESSION_REDIS_NAME,
+	ROOT_ROLES_PERMISSIONS_REDIS_NAME,
+	ROOT_SESSION_USER_REDIS_NAME
+} from '../shared/types/events.type.ts';
 
 export class RedisStoreService {
+	constructor(
+		private readonly _redisInstance: RedisBootstrap,
+		private readonly _userRolesRepository: UserRoleRepository,
+		private readonly _rolePermissions: RolePermissionRepository
+	) {}
 
-    private readonly EXPIRE_SESSION_TIME = Date.now() + env.session_ttl_days * 24 * 60 * 60 * 1000
-    constructor(
-        private readonly _redisInstance: RedisBootstrap,
-        private readonly _userRolesRepository: UserRoleRepository,
-        private readonly _rolePermissions: RolePermissionRepository,
-    ) {
+	async deleteLoginSession(user_id: number, session_id: string): Promise<void> {
+		const publisher = this._redisInstance.getPublisher();
+		const redisLoginKey = `${ROOT_SESSION_REDIS_NAME}:${session_id}`;
+		const redisUserSessionsKey = `${ROOT_SESSION_USER_REDIS_NAME}:${user_id}`;
 
+		// Eliminar el registro individual de la sesión.
+		await publisher.del(redisLoginKey);
 
+		// Eliminar la referencia del índice del usuario.
+		await publisher.zRem(redisUserSessionsKey, session_id);
 
-    }
+		// Recalcular la expiración de los permisos.
+		await this.synchronizePermissionsExpiration(user_id);
+	}
 
-    /*
-      roles,
-            permissions: permissions.map(permission => permission.code),
+	private async synchronizePermissionsExpiration(user_id: number): Promise<void> {
+		const publisher = this._redisInstance.getPublisher();
+		const redisPermissionsKey = `${ROOT_ROLES_PERMISSIONS_REDIS_NAME}:${user_id}`;
+		const redisUserSessionsKey = `${ROOT_SESSION_USER_REDIS_NAME}:${user_id}`;
 
-    */
+		// Eliminar referencias a sesiones vencidas.
+		await publisher.zRemRangeByScore(redisUserSessionsKey, '-inf', Date.now());
 
-    private async  getOrLoadPermissions(user_id: number) {
+		// Obtener la sesión con mayor fecha de expiración.
+		const sessions = await publisher.zRangeWithScores(redisUserSessionsKey, 0, 0, { REV: true });
 
-        // validar si tiene los permisos en caché
+		// Si no quedan sesiones, eliminar permisos e índice.
+		if (sessions.length === 0) {
+			await publisher.del([redisPermissionsKey, redisUserSessionsKey]);
 
+			return;
+		}
 
-        // devolverlos si ya estan en redis
+		const expiration = sessions[0]!.score;
 
-        // sino buscarlos, guardarlos en redis y devolverlos
+		// Garantizar que existan los roles y permisos.
+		await this.getOrLoadPermissions(user_id);
+		// Sincronizar ambas expiraciones.
+		await publisher.pExpireAt(redisPermissionsKey, expiration);
+		await publisher.pExpireAt(redisUserSessionsKey, expiration);
+	}
+	private async getOrLoadPermissions(user_id: number): Promise<{
+		roles: GetUserRolesResponse[];
+		permissions: string[];
+	}> {
+		const publisher = this._redisInstance.getPublisher();
+		const redisPermissionsKey = `${ROOT_ROLES_PERMISSIONS_REDIS_NAME}:${user_id}`;
 
-       const [roles, permissions] = await Promise.all([
-            this._userRolesRepository.getRolesByUserId(user_id),
-            this._rolePermissions.getPermissionsByRoleIdAndUserId(user_id),
-       ])
+		// Buscar los roles y permisos en Redis.
+		const cached = await publisher.hGetAll(redisPermissionsKey);
 
-       return {
-            roles,
-            permissions: permissions.map(permission => permission.code),
-       }
-    }
+		// Si ambos campos existen, devolverlos deserializados.
+		if (cached.roles !== undefined && cached.permissions !== undefined) {
+			return {
+				roles: JSON.parse(cached.roles),
+				permissions: JSON.parse(cached.permissions)
+			};
+		}
 
-    async saveLoginSession(
-        user_id: number, session_id: string
-    ) {
-        const redisPermissionsKey = `${ROOT_ROLES_PERMISSIONS_REDIS_NAME}:${user_id}`;
-        const redisLoginKey = `${ROOT_SESSION_REDIS_NAME}:${session_id}`;
+		// Si no existen, consultar PostgreSQL.
+		const [roles, permissions] = await Promise.all([
+			this._userRolesRepository.getRolesByUserId(user_id),
+			this._rolePermissions.getPermissionsByRoleIdAndUserId(user_id)
+		]);
 
-        const publisher = this._redisInstance.getPublisher();
-        await publisher.hSet(redisLoginKey,  {
-            user_id,
-            session_id,
-            date: new Date().toISOString(),
-        });
+		const result = {
+			roles,
+			permissions: permissions.map((permission) => permission.code)
+		};
 
-        // Opcional recomendado: expirar la clave según session_ttl_days
-        await publisher.expire(redisLoginKey, this.EXPIRE_SESSION_TIME);
+		// Almacenar los resultados en Redis.
+		await publisher.hSet(redisPermissionsKey, {
+			roles: JSON.stringify(result.roles),
+			permissions: JSON.stringify(result.permissions)
+		});
 
-        const rolePermissions = await this.getOrLoadPermissions(user_id);
-        await publisher.hSet(redisPermissionsKey,{
-            roles: JSON.stringify(rolePermissions.roles),
-            permissions: JSON.stringify(rolePermissions.permissions),
-        });
+		return result;
+	}
+	async saveLoginSession(
+		user_id: number,
+		session_id: string,
+		user_agent: string,
+		ip_address: string
+	): Promise<void> {
+		const publisher = this._redisInstance.getPublisher();
+		const redisLoginKey = `${ROOT_SESSION_REDIS_NAME}:${session_id}`;
+		const redisUserSessionsKey = `${ROOT_SESSION_USER_REDIS_NAME}:${user_id}`;
+		const expiration = Date.now() + env.session_ttl_days * 86400000;
 
-        await publisher.expire(redisPermissionsKey, this.EXPIRE_SESSION_TIME);
+		// Guardar la sesión individual.
+		await publisher.hSet(redisLoginKey, {
+			user_id,
+			session_id,
+			ip_address,
+			user_agent,
+			created_at: new Date().toISOString(),
+			expired_at: expiration
+		});
 
-    }
+		// Establecer la expiración de la sesión.
+		await publisher.pExpireAt(redisLoginKey, expiration);
+
+		// Agregar la sesión al índice del usuario.
+		await publisher.zAdd(redisUserSessionsKey, {
+			value: session_id,
+			score: expiration
+		});
+
+		// Sincronizar sesiones y permisos.
+		await this.synchronizePermissionsExpiration(user_id);
+	}
 }
