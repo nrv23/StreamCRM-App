@@ -265,9 +265,8 @@ export class UserService {
 
         delete currentUser.password;
 
-        const [roles, permissions, token, _, __] = await Promise.all([
-            userRoles.getRolesByUserId(currentUser.id),
-            rolePermissions.getPermissionsByRoleIdAndUserId(currentUser.id),
+        const [ token, _, __] = await Promise.all([
+           
             this.tokenManager.sign({
                 sid: session_id,
                 uid: currentUser.id,
@@ -293,15 +292,15 @@ export class UserService {
             refresh_token,
             expires_at: token_expires_at,
             user: currentUser,
-            roles,
-            permissions: permissions.map(permission => permission.code),
+            roles: [],
+            permissions: [],
             session_id: _.session_id
         };
     }
 
     async login(dto: LoginDto): Promise<LoginDataResponse | AuthCodeDataResponse> {
 
-        return await this.unitOfWork.execute(async ({ users, userRoles, rolePermissions, sessions, refreshTokens, auditLogs, dobleFactorAuth, events }) => {
+        const response =  await this.unitOfWork.execute(async ({ users, userRoles, rolePermissions, sessions, refreshTokens, auditLogs, dobleFactorAuth, events }) => {
 
             const currentUser = await users.findbyEmail(dto.email);
 
@@ -326,9 +325,7 @@ export class UserService {
             if (isLocked) throw ErrorFactory.build(ApiErrorCode.UNAUTHORIZED, 'Two factor authentication is locked/unavailable');
 
             if (!isEnabled) {
-
-
-
+                // usar Promise.all aqui
                 const sessionData = await this.createSession(
                     currentUser,
                     dto.ip_address,
@@ -354,25 +351,6 @@ export class UserService {
                     user_agent: dto.user_agent,
                     ip_address: dto.ip_address,
                 });
-
-                // crear un servicio llamado RedisServiceStore, y ese servicio va instanciar a redisBootstrap y RedisServiceStore se instancia en todos 
-                // los servicios de routing
-
-                // se va usar para guadar en redis la infromacion de las sesiones, permisos, roles y datos de usuario e id de sesion
-
-                /*const redisLoginKey = `${ROOT_SESSION_REDIS_NAME}:${sessionData.session_id!}`;
-
-                const redisLoginValue = {
-                    user_id: sessionData.user.id,
-                    roles: JSON.stringify(sessionData.roles),
-                    permissions: JSON.stringify(sessionData.permissions),
-                    date: new Date().toISOString(),
-                };
-
-                const publisher = this.redisBootstrap.getPublisher();
-                const redisResponse = await publisher.hSet(redisLoginKey, redisLoginValue);
-                // Opcional recomendado: expirar la clave según session_ttl_days
-                await publisher.expire(redisLoginKey, Date.now() + env.session_ttl_days * 24 * 60 * 60 * 1000);*/
 
                 delete sessionData.session_id;
 
@@ -450,13 +428,24 @@ export class UserService {
                 dobleFactorAuth.notify(event, AUTH_OUTBOX_EVENTS)
             ]);
 
-            const response: AuthCodeDataResponse = {
+            const authCodeResponse: AuthCodeDataResponse = {
                 challeneg_id: external_id,
                 requires_2fa: true
             };
 
-            return response;
-        })
+            return authCodeResponse;
+        });
+
+        
+
+        if(!('requires_2fa' in response)) {
+            // viene la parte de redis 
+            // meter aqui la parte de redis y agregar los permisos y roles, pero validar si el 2fa viene habilitado
+            
+        }
+
+        return response;
+
     }
 
     async validateCurrentRefreshToken(refreshToken: string, user_id?: number): Promise<boolean> {
