@@ -1,5 +1,6 @@
 import { env } from '../config/enviroment.ts';
 import { RedisBootstrap } from '../config/redis.ts';
+import { UnitOfWork } from '../config/unitOfWork.ts';
 import { RolePermissionRepository } from '../repository/permission/role-permission.repository.ts';
 import {
 	UserRoleRepository,
@@ -14,8 +15,7 @@ import {
 export class RedisStoreService {
 	constructor(
 		private readonly _redisInstance: RedisBootstrap,
-		private readonly _userRolesRepository: UserRoleRepository,
-		private readonly _rolePermissions: RolePermissionRepository
+		private readonly _unitOfWork: UnitOfWork
 	) {}
 
 	async deleteLoginSession(user_id: number, session_id: string): Promise<void> {
@@ -63,38 +63,40 @@ export class RedisStoreService {
 		roles: GetUserRolesResponse[];
 		permissions: string[];
 	}> {
-		const publisher = this._redisInstance.getPublisher();
-		const redisPermissionsKey = `${ROOT_ROLES_PERMISSIONS_REDIS_NAME}:${user_id}`;
+		return await this._unitOfWork.execute(async ({ rolePermissions, userRoles }) => {
+			const publisher = this._redisInstance.getPublisher();
+			const redisPermissionsKey = `${ROOT_ROLES_PERMISSIONS_REDIS_NAME}:${user_id}`;
 
-		// Buscar los roles y permisos en Redis.
-		const cached = await publisher.hGetAll(redisPermissionsKey);
+			// Buscar los roles y permisos en Redis.
+			const cached = await publisher.hGetAll(redisPermissionsKey);
 
-		// Si ambos campos existen, devolverlos deserializados.
-		if (cached.roles !== undefined && cached.permissions !== undefined) {
-			return {
-				roles: JSON.parse(cached.roles),
-				permissions: JSON.parse(cached.permissions)
+			// Si ambos campos existen, devolverlos deserializados.
+			if (cached.roles !== undefined && cached.permissions !== undefined) {
+				return {
+					roles: JSON.parse(cached.roles),
+					permissions: JSON.parse(cached.permissions)
+				};
+			}
+
+			// Si no existen, consultar PostgreSQL.
+			const [roles, permissions] = await Promise.all([
+				userRoles.getRolesByUserId(user_id),
+				rolePermissions.getPermissionsByRoleIdAndUserId(user_id)
+			]);
+
+			const result = {
+				roles,
+				permissions: permissions.map((permission) => permission.code)
 			};
-		}
 
-		// Si no existen, consultar PostgreSQL.
-		const [roles, permissions] = await Promise.all([
-			this._userRolesRepository.getRolesByUserId(user_id),
-			this._rolePermissions.getPermissionsByRoleIdAndUserId(user_id)
-		]);
+			// Almacenar los resultados en Redis.
+			await publisher.hSet(redisPermissionsKey, {
+				roles: JSON.stringify(result.roles),
+				permissions: JSON.stringify(result.permissions)
+			});
 
-		const result = {
-			roles,
-			permissions: permissions.map((permission) => permission.code)
-		};
-
-		// Almacenar los resultados en Redis.
-		await publisher.hSet(redisPermissionsKey, {
-			roles: JSON.stringify(result.roles),
-			permissions: JSON.stringify(result.permissions)
+			return result;
 		});
-
-		return result;
 	}
 	async saveLoginSession(
 		user_id: number,
