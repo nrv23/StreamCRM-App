@@ -386,7 +386,7 @@ export class UserService {
 						ip_address: dto.ip_address
 					});
 
-					delete sessionData.session_id;
+					//delete sessionData.session_id;
 
 					const log: ILogMetadata = {
 						service: env.service_name,
@@ -487,6 +487,8 @@ export class UserService {
 				dto.user_agent,
 				dto.ip_address
 			);
+
+			delete response.session_id;
 			return response;
 		}
 
