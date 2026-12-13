@@ -59,7 +59,7 @@ export class UserService {
 		private secretHasher: ISecretHasher,
 		private _logger: Logger,
 		private _redisStoreService: RedisStoreService
-	) {}
+	) { }
 	createUser(
 		dto: CreateUserDto,
 		user_id: number,
@@ -561,7 +561,7 @@ export class UserService {
 	}
 
 	async logout(refreshToken: string, ip_address: string, user_agent: string) {
-		return await this.unitOfWork.execute(
+		const response = await this.unitOfWork.execute(
 			async ({ refreshTokens, sessions, auditLogs, dobleFactorAuth }) => {
 				const currentRefreshToken = await refreshTokens.getCurrentRefreshToken(refreshToken);
 				if (!currentRefreshToken)
@@ -600,8 +600,12 @@ export class UserService {
 				};
 
 				this._logger.info('logout user', log);
+
+				return currentRefreshToken;
 			}
 		);
+
+		await this._redisStoreService.deleteLoginSession(response.user_id, response.session_id)
 	}
 
 	async setStatus(user_id: number, status: UserStatus, ip_address: string, user_agent: string) {

@@ -1,9 +1,7 @@
 import { env } from '../config/enviroment.ts';
 import { RedisBootstrap } from '../config/redis.ts';
 import { UnitOfWork } from '../config/unitOfWork.ts';
-import { RolePermissionRepository } from '../repository/permission/role-permission.repository.ts';
 import {
-	UserRoleRepository,
 	GetUserRolesResponse
 } from '../repository/user/user_role.repository.ts';
 import {
