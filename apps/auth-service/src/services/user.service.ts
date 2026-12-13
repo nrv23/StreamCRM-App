@@ -744,6 +744,8 @@ export class UserService {
 					refreshTokens
 				);
 
+
+
 				response = {
 					success: true,
 					expired: false,
@@ -772,6 +774,16 @@ export class UserService {
 			);
 		}
 
+		// agregar aqui la parte de redis del login
+
+		await this._redisStoreService.saveLoginSession(
+			dataResponse.loginData!.user.id,
+			dataResponse.loginData!.session_id!.toString(),
+			user_agent,
+			ip_address
+		);
+
+		delete dataResponse.loginData?.session_id;
 		return dataResponse;
 	}
 
