@@ -487,8 +487,11 @@ export class UserService {
 				dto.user_agent,
 				dto.ip_address
 			);
-
+			const { roles, permissions } = await this._redisStoreService.getOrLoadPermissions(response.user.id);
 			delete response.session_id;
+
+			response.roles = roles;
+			response.permissions = permissions;
 			return response;
 		}
 
@@ -784,6 +787,12 @@ export class UserService {
 		);
 
 		delete dataResponse.loginData?.session_id;
+
+		const { roles, permissions } = await this._redisStoreService.getOrLoadPermissions(dataResponse.loginData!.user!.id);
+
+		dataResponse.loginData!.roles = roles;
+		dataResponse.loginData!.permissions = permissions;
+
 		return dataResponse;
 	}
 

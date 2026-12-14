@@ -14,7 +14,7 @@ export class RedisStoreService {
 	constructor(
 		private readonly _redisInstance: RedisBootstrap,
 		private readonly _unitOfWork: UnitOfWork
-	) {}
+	) { }
 
 	async deleteLoginSession(user_id: number, session_id: string): Promise<void> {
 		const publisher = this._redisInstance.getPublisher();
@@ -57,7 +57,7 @@ export class RedisStoreService {
 		await publisher.pExpireAt(redisPermissionsKey, expiration);
 		await publisher.pExpireAt(redisUserSessionsKey, expiration);
 	}
-	private async getOrLoadPermissions(user_id: number): Promise<{
+	public async getOrLoadPermissions(user_id: number): Promise<{
 		roles: GetUserRolesResponse[];
 		permissions: string[];
 	}> {
