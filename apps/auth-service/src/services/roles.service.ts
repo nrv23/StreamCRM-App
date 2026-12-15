@@ -10,11 +10,13 @@ import { UserStatus } from '../enum/UserStatus.enum.ts';
 import { EntityType } from '../enum/EntityType.enum.ts';
 import { CREATE_ROLE, SET_USER_ROLES } from '../shared/types/events.type.ts';
 import { CreateRoleResponse } from '../interfaces/user/create-role-response.interface.ts';
+import { RedisStoreService } from './redis-store.service.ts';
 
 export class RolesService {
 	constructor(
 		private _unitOfWork: UnitOfWork,
-		private _logger: Logger
+		private _logger: Logger,
+		private _redisStoreService: RedisStoreService
 	) {}
 
 	async getAllRoles(): Promise<GetRolesResponse[]> {
@@ -78,6 +80,9 @@ export class RolesService {
 			]);
 
 			// agregar aqui la parte de actualizar en redis los roles y permisos
+
+			await this._redisStoreService.updateUserPermissions(dto.user_id);
+
 			const log: ILogMetadata = {
 				created_at: new Date().toISOString(),
 				method: 'PATCH',
