@@ -34,7 +34,7 @@ export class PermissionsService {
 	}
 
 	async setNewPermissions(dto: SetNewPermissions): Promise<void> {
-		return this._unitOfWork.execute(
+		const usersByRole = await this._unitOfWork.execute(
 			async ({ roles, users, auditLogs, rolePermissions, userRoles }) => {
 				const searchUser = await users.findbyId(dto.update_user_id);
 				if (!searchUser)
@@ -117,26 +117,27 @@ export class PermissionsService {
 					})
 				]);
 
-				// agregar aqui la actualizacion de roles
-				// buscar usuarios que tengan el role id y luego actualiza esos usuarios con sus permisos en redis
-				const usersByRole = (await userRoles.getUsersByRoleId(currentRole.id)).map(
+				// buscar usuarios que tengan el role id para actualizarlos en redis tras el commit
+				return (await userRoles.getUsersByRoleId(currentRole.id)).map(
 					({ user_id }) => user_id
 				);
-				await this._redisStoreService.synchronizeUsersPermissionsExpiration(usersByRole);
-				const log: ILogMetadata = {
-					created_at: new Date().toISOString(),
-					method: 'PATCH',
-					route: '/v1/permissions/:userid',
-					service: env.service_name,
-					payload: {
-						newPermissions: JSON.stringify(dto.permissions),
-						currentUser: dto.user_id,
-						searchUser: dto.update_user_id
-					},
-					event: SET_USER_PERMISSIONS
-				};
-				this._logger.log('set user permissions', log);
 			}
 		);
+
+		await this._redisStoreService.synchronizeUsersPermissionsExpiration(usersByRole);
+
+		const log: ILogMetadata = {
+			created_at: new Date().toISOString(),
+			method: 'PATCH',
+			route: '/v1/permissions/:userid',
+			service: env.service_name,
+			payload: {
+				newPermissions: JSON.stringify(dto.permissions),
+				currentUser: dto.user_id,
+				searchUser: dto.update_user_id
+			},
+			event: SET_USER_PERMISSIONS
+		};
+		this._logger.log('set user permissions', log);
 	}
 }

@@ -33,7 +33,7 @@ export class RolesService {
 	}
 
 	async setNewRoles(dto: ValidateRolesDto): Promise<void> {
-		return this._unitOfWork.execute(async ({ roles, users, userRoles, auditLogs }) => {
+		await this._unitOfWork.execute(async ({ roles, users, userRoles, auditLogs }) => {
 			const searchUser = await users.findbyId(dto.user_id);
 
 			if (!searchUser)
@@ -78,25 +78,23 @@ export class RolesService {
 					user_agent: dto.user_agent
 				})
 			]);
-
-			// agregar aqui la parte de actualizar en redis los roles y permisos
-
-			await this._redisStoreService.updateUserPermissions(dto.user_id);
-
-			const log: ILogMetadata = {
-				created_at: new Date().toISOString(),
-				method: 'PATCH',
-				route: '/v1/roles/:userid',
-				service: env.service_name,
-				payload: {
-					newRoles: JSON.stringify(dto.roles),
-					currentUser: dto.current_user_id,
-					searchUser: dto.user_id
-				},
-				event: SET_USER_ROLES
-			};
-			this._logger.log('set user roles', log);
 		});
+
+		await this._redisStoreService.updateUserPermissions(dto.user_id);
+
+		const log: ILogMetadata = {
+			created_at: new Date().toISOString(),
+			method: 'PATCH',
+			route: '/v1/roles/:userid',
+			service: env.service_name,
+			payload: {
+				newRoles: JSON.stringify(dto.roles),
+				currentUser: dto.current_user_id,
+				searchUser: dto.user_id
+			},
+			event: SET_USER_ROLES
+		};
+		this._logger.log('set user roles', log);
 	}
 
 	async createRole(

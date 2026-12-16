@@ -13,6 +13,8 @@ Servicio centralizado de **Autenticación, Autorización y Gestión de Identidad
   - [3. Flujo Híbrido Outbox: PostgreSQL LISTEN/NOTIFY + Polling Fallback](#3-flujo-híbrido-outbox-postgresql-listennotify--polling-fallback)
   - [4. Flujo de Verificación y Resend de Código 2FA](#4-flujo-de-verificación-y-resend-de-código-2fa)
   - [5. Rotación de Tokens y Sesiones Activas](#5-rotación-de-tokens-y-sesiones-activas)
+  - [6. Sincronización de Sesiones y Permisos en Tiempo Real (Redis + API Gateway)](#6-sincronización-de-sesiones-y-permisos-en-tiempo-real-redis--api-gateway)
+- [Almacenamiento en Redis: Sesiones, Roles y Permisos en Tiempo Real](#-almacenamiento-en-redis-sesiones-roles-y-permisos-en-tiempo-real)
 - [Estructura del Proyecto](#-estructura-del-proyecto)
 - [Patrones de Diseño Implementados](#-patrones-de-diseño-implementados)
 - [Eventos Emitidos e Integración con Notification Service](#-eventos-emitidos-e-integración-con-notification-service)
@@ -40,6 +42,7 @@ Servicio centralizado de **Autenticación, Autorización y Gestión de Identidad
   - Protección activa contra fuerza bruta: limitación estricta a 3 intentos fallidos con bloqueo automático del 2FA del usuario (`two_factor_locked = true`).
   - Flujo de reenvío controlado (`/2fa/resend`) que revoca códigos previos y emite nuevos desafíos.
 - **Control de Acceso Dinámico (RBAC - Role-Based Access Control)**: Evaluación en tiempo real de roles y permisos granulares asignados a usuarios y roles, protegidos mediante el middleware reutilizable `requirePermission()`.
+- **Sesiones y Autorización en Tiempo Real con Redis (`RedisStoreService`)**: Persistencia distribuida de sesiones activas, índice de sesiones por usuario (`Sorted Set`) y caché de roles/permisos (`Cache-Aside`) con expiración sincronizada (`pExpireAt`). Cuando se modifican roles de un usuario o permisos de un rol, Redis se actualiza atómicamente (`MULTI/EXEC`) para que el **API Gateway** refleje los cambios al instante sin esperar a que expire el JWT ni consultar PostgreSQL.
 - **Transaccionalidad con Unit of Work**: Operaciones complejas ejecutadas de forma atómica en PostgreSQL mediante transacciones explícitas (`BEGIN ... COMMIT / ROLLBACK`), coordinando usuarios, roles, sesiones, auditoría, códigos 2FA y eventos outbox.
 - **Arquitectura de Eventos Híbrida (LISTEN/NOTIFY + Transactional Outbox Relay)**:
   - **Tiempo Real (Push)**: Emisión reactiva desde PostgreSQL mediante `pg_notify('auth_outbox_events', ...)` que un listener dedicado en un `Worker Thread` captura al instante con latencia cero.
@@ -65,8 +68,9 @@ El servicio sigue una arquitectura limpia desacoplada por capas con procesamient
                                     ▼
 ┌────────────────────────────────────────────────────────────────────────┐
 │                           Application Layer                            │
-│   (UserService, RolesService, PermissionsService, MetricsService)      │
+│   (UserService, RolesService, PermissionsService, RedisStoreService)   │
 │   - Flujo 2FA (Challenge creation, HMAC verification, Lockout policy)  │
+│   - Sincronización en tiempo real de sesiones y RBAC hacia Redis       │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
                                     ▼
@@ -82,7 +86,7 @@ El servicio sigue una arquitectura limpia desacoplada por capas con procesamient
 │  - UnitOfWork (PostgreSQL Transactional Clients)                       │
 │  - Repositories: User, Role, Session, AuditLog, AuthCodeAuthenticator  │
 │  - Security: Pbkdf2PasswordHasher, HmacSecretHasher (timingSafeEqual)  │
-│  - Redis (Tokens & Sessions)                                           │
+│  - RedisBootstrap & RedisStoreService (Sesiones, Índice ZSET y RBAC)   │
 └───────────────────────┬────────────────────────┬───────────────────────┘
                         │                        │
        (pg_notify)      │                        │ (outbox_events table)
@@ -348,6 +352,77 @@ sequenceDiagram
 
 ---
 
+### 6. Sincronización de Sesiones y Permisos en Tiempo Real (Redis + API Gateway)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Admin as Admin / Cliente
+    participant AuthSvc as ⚙️ Auth Service (Roles / Permissions / User)
+    participant DB as 🐘 PostgreSQL (UnitOfWork)
+    participant RedisStore as ⚡ RedisStoreService
+    participant Redis as 🔴 Redis (auth:session / auth:user:access)
+    participant Gateway as 🚪 API Gateway
+
+    Note over AuthSvc,Redis: Caso A: Login / 2FA Verify exitoso
+    AuthSvc->>RedisStore: saveLoginSession(user_id, session_id, ua, ip)
+    RedisStore->>Redis: HSET auth:session:<session_id> + PEXPIREAT
+    RedisStore->>Redis: ZADD auth:user:sessions:<user_id> (score = expiration)
+    RedisStore->>RedisStore: synchronizePermissionsExpiration(user_id)
+    RedisStore->>Redis: HSET auth:user:access:<user_id> (roles, permissions) + PEXPIREAT
+
+    Note over Admin,Gateway: Caso B: Actualización de Roles o Permisos en Tiempo Real
+    Admin->>AuthSvc: PATCH /api/v1/roles/:userid o /api/v1/permissions/:user_id
+    AuthSvc->>DB: Actualizar roles/permisos + audit_logs en UnitOfWork
+    AuthSvc->>RedisStore: updateUserPermissions(user_id) / synchronizeUsersPermissionsExpiration(user_ids)
+    RedisStore->>Redis: ZRANGE auth:user:sessions:<user_id> 0 0 REV WITHSCORES
+    alt Usuario tiene al menos una sesión vigente
+        RedisStore->>DB: Cargar roles y permisos actualizados
+        RedisStore->>Redis: MULTI -> HSET auth:user:access:<user_id> + PEXPIREAT -> EXEC
+    end
+
+    Note over Gateway,Redis: Caso C: Validación en cada request por el API Gateway
+    Admin->>Gateway: Request con JWT (sid, uid)
+    Gateway->>Redis: HGETALL auth:session:<sid> (verificar sesión activa)
+    Gateway->>Redis: HGETALL auth:user:access:<uid> (leer roles y permisos vigentes)
+    Redis-->>Gateway: Sesión válida + roles/permisos actualizados al instante
+
+    Note over AuthSvc,Redis: Caso D: Logout
+    Admin->>AuthSvc: POST /api/v1/users/logout
+    AuthSvc->>RedisStore: deleteLoginSession(user_id, session_id)
+    RedisStore->>Redis: DEL auth:session:<session_id> + ZREM auth:user:sessions:<user_id>
+    RedisStore->>Redis: Si no quedan sesiones vigentes -> DEL auth:user:access:<user_id> y auth:user:sessions:<user_id>
+```
+
+---
+
+## ⚡ Almacenamiento en Redis: Sesiones, Roles y Permisos en Tiempo Real
+
+La clase [`RedisStoreService`](src/services/redis-store.service.ts) centraliza la persistencia rápida en Redis usando el patrón **Cache-Aside** y manteniendo sincronizados los tiempos de vida (`TTL`) entre sesiones activas y permisos del usuario. Esto permite que el **API Gateway** valide sesiones y autorice rutas en tiempo real consultando Redis directamente, sin golpear PostgreSQL en cada petición y sin depender de que expire el JWT cuando cambian los permisos de un usuario.
+
+### 🗂️ Estructura de Claves en Redis
+
+| Constante | Patrón de Clave | Tipo Redis | Contenido | Expiración (`pExpireAt`) |
+| :--- | :--- | :--- | :--- | :--- |
+| `ROOT_SESSION_REDIS_NAME` | `auth:session:<session_id>` | **Hash** | `user_id`, `session_id`, `ip_address`, `user_agent`, `created_at`, `expired_at` | `Date.now() + SESSION_TTL_DAYS * 86400000` |
+| `ROOT_SESSION_USER_REDIS_NAME` | `auth:user:sessions:<user_id>` | **Sorted Set (ZSET)** | Miembros = `session_id` activos del usuario; `score` = timestamp de expiración (`ms`) | Sincronizada con la sesión más lejana a expirar |
+| `ROOT_ROLES_PERMISSIONS_REDIS_NAME` | `auth:user:access:<user_id>` | **Hash** | `roles` (JSON de `GetUserRolesResponse[]`) y `permissions` (JSON de `string[]`) | Sincronizada con la sesión más lejana a expirar |
+
+### 🔄 Mecanismo de Sincronización y Limpieza
+
+1. **Al iniciar sesión (`login` sin 2FA o `2fa/verify`)**:
+   - `saveLoginSession()` guarda el Hash individual `auth:session:<session_id>`, registra el `session_id` en el Sorted Set `auth:user:sessions:<user_id>` con su timestamp de expiración como `score`, y ejecuta `synchronizePermissionsExpiration(user_id)`.
+   - `getOrLoadPermissions()` intenta leer `auth:user:access:<user_id>` desde Redis; si no existe, consulta PostgreSQL mediante `UnitOfWork` y lo almacena atómicamente (`MULTI / EXEC`) solo si el usuario cuenta con al menos una sesión vigente.
+2. **Al cerrar sesión (`logout`)**:
+   - `deleteLoginSession(user_id, session_id)` elimina `auth:session:<session_id>`, remueve el `session_id` del ZSET con `ZREM`, depura sesiones vencidas con `ZREMRANGEBYSCORE ... -inf <now>` y recalcula la expiración restante.
+   - Si el usuario se queda sin sesiones activas, se eliminan tanto `auth:user:access:<user_id>` como `auth:user:sessions:<user_id>`.
+3. **Al actualizar roles de un usuario (`PATCH /api/v1/roles/:userid`)**:
+   - `RolesService.setUserRoles()` invoca `updateUserPermissions(dto.user_id)`. Si el usuario tiene al menos una sesión vigente en `auth:user:sessions:<user_id>`, recarga sus roles y permisos desde PostgreSQL y actualiza `auth:user:access:<user_id>` en una transacción `MULTI/EXEC` preservando el `pExpireAt` de su sesión más reciente.
+4. **Al actualizar permisos de un rol (`PATCH /api/v1/permissions/:user_id`)**:
+   - `PermissionsService.setNewPermissions()` obtiene todos los usuarios asignados al rol modificado (`userRoles.getUsersByRoleId(currentRole.id)`) y ejecuta `synchronizeUsersPermissionsExpiration(usersByRole)`, propagando en tiempo real los nuevos permisos en Redis para cada usuario afectado que tenga sesión activa.
+
+---
+
 ## 📂 Estructura del Proyecto
 
 ```text
@@ -417,8 +492,9 @@ apps/auth-service/src/
 ├── services/               # Casos de uso y lógica de negocio
 │   ├── Publisher.service.ts # PublishPendingEventsUseCase
 │   ├── metrics.service.ts   # Registro de métricas HTTP
-│   ├── permissions.service.ts # Gestión de permisos
-│   ├── roles.service.ts     # Gestión de roles
+│   ├── permissions.service.ts # Gestión de permisos y sync en Redis
+│   ├── redis-store.service.ts # Sesiones, índice ZSET y caché RBAC en Redis
+│   ├── roles.service.ts     # Gestión de roles y sync en Redis
 │   └── user.service.ts      # Registro, login, 2FA validation/regeneration, logout
 ├── shared/                 # Utilidades compartidas y middlewares
 │   ├── factory/            # ErrorFactory
@@ -462,6 +538,8 @@ apps/auth-service/src/
     - Validación transaccional en `auth_sessions` (`isUserHasActiveSessionByUserIdAndIpAddress`) comprobando únicamente registros vigentes (`revoked_at IS NULL AND expires_at > NOW()`) para evitar múltiples sesiones abiertas en un mismo dispositivo/IP.
 11. **Anti-Spam OTP Throttling Policy**:
     - Control de emisión de códigos 2FA (`hasAnyAuthCodeByPurposeAndUserIdAndStatus`) que restringe la creación de nuevos desafíos mientras exista un código previo en estado activo y vigente en tiempo (`expires_at > NOW()`).
+12. **Cache-Aside & Real-Time Permission Sync (`RedisStoreService`)**:
+    - Caché de sesiones (`auth:session`), índice de sesiones activas por usuario (`auth:user:sessions` con `Sorted Set`) y acceso RBAC (`auth:user:access`) con expiración sincronizada vía `pExpireAt` y escrituras atómicas `MULTI/EXEC`, permitiendo que el **API Gateway** consulte permisos actualizados al instante sin esperar la expiración del JWT.
 
 ---
 
