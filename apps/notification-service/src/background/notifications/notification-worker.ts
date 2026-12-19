@@ -95,12 +95,12 @@ async function startWorker(): Promise<void> {
 	const templatesDirectoryPath = path.join(__dirname, './../../templates/');
 	const templateEngine = new HandlebarsTemplateEngine(templatesDirectoryPath);
 	// 2. Instancias el sender y tu nuevo NotificationDispatcher
-	// const emailSender = new EmailSender(templateEngine, loggerSenderInstance); // (O la clase real que use nodemailer)
-	const resendSender = new ResendSendSender(templateEngine, loggerSenderInstance); // (O la clase real que use nodemailer)
+	const emailSender = new EmailSender(templateEngine, loggerSenderInstance); // (O la clase real que use nodemailer)
+	//const resendSender = new ResendSendSender(templateEngine, loggerSenderInstance); // (O la clase real que use nodemailer)
 
 	//const smsSender = new SmsSender(loggerSenderInstance);
 	const whatsSmsSender = new WhatsSmsSender(loggerSenderInstance);
-	const dispatcher = new NotificationDispatcher(resendSender, whatsSmsSender);
+	const dispatcher = new NotificationDispatcher(emailSender, whatsSmsSender);
 	const unitOfWork = new UnitOfWork();
 	const service = new ProcessNotificationDeliveryService(
 		unitOfWork,

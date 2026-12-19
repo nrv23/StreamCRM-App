@@ -17,8 +17,8 @@ export class NotificationDispatcher implements INotificationDispatcher {
 	// Mapa privado que mantiene las instancias ÚNICAS de los breakers en memoria
 	private _breakers: Map<NotificationCommand, CircuitBreaker> = new Map();
 	constructor(
-		// private _emailSender: EmailSender,
-		private _emailSender: ResendSendSender,
+		private _emailSender: EmailSender,
+		//private _emailSender: ResendSendSender,
 		private _smsSender: WhatsSmsSender
 		// private readonly pushSender: IPushSender
 	) {

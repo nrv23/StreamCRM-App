@@ -20,7 +20,7 @@ async function bootstrap() {
 	//await verifyTransporterConnection();
 	//await elasticSearchConnect();
 	await Promise.all([
-		//verifyTransporterConnection(),
+		verifyTransporterConnection(),
 		elasticSearchConnect(),
 		RedisBootstrap.getInstance().init()
 	]);

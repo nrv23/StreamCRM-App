@@ -1,3 +1,5 @@
 allowBuilds:
+  '@firebase/util': true
   esbuild: false
+  protobufjs: true
   unrs-resolver: false
